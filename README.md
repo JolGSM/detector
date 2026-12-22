@@ -49,6 +49,7 @@ python -m venv .venv
 | 딴짓 `distraction` | 핸드폰 2초, 얼굴이 안 보이거나 고개를 15도 이상 돌린 상태 3초 |
 
 세션 시작 후 3초 동안의 고개 각도를 평소 자세로 삼으므로 그동안 화면을 봐야 한다.
+그동안 핸드폰처럼 보인 것은 배경(모니터 모서리 등)으로 기억해 무시하므로 핸드폰은 내려놓고 시작한다.
 값은 `app/temporal.py`와 `app/analyzer.py` 맨 위에 있다.
 
 ## 모델
@@ -56,12 +57,14 @@ python -m venv .venv
 | 파일 | 역할 | 출처 |
 |---|---|---|
 | `eye_mouth.onnx` | 눈 감김, 입 벌림 | 직접 학습한 MobileNetV3-Small (`ai_dp/detection-ai`, 처음 보는 59명 평균 F1 0.901) |
-| `yolo26s_416.onnx` | 핸드폰 | Ultralytics YOLO26s COCO 사전학습 모델을 변환 |
+| `phone_yolo26n_416.onnx` | 핸드폰 | FPI-Det(MIT)과 COCO로 추가 학습한 YOLO26n (`ai_dp/detection-ai/scripts/prepare_phone.py`) |
 | `face_landmarker.task` | 얼굴 위치, 고개 각도 | Google MediaPipe |
 
 ## 알려진 한계
 
-- 핸드폰 뒷면은 앞면보다 잘 못 잡는다. 화면 밖의 핸드폰은 잡을 수 없다.
+- 손에 든 핸드폰 사진의 약 69%를 잡는다(사진 단위). 화면 밖의 핸드폰은 잡을 수 없다.
+- 손에 든 리모컨, 카메라, 컵 등을 핸드폰으로 볼 수 있다.
+- 세션 중에 카메라를 움직이면 기억한 배경 위치가 맞지 않는다.
 - 말하느라 입을 계속 벌리면 졸음으로 잘못 판정할 수 있다.
 - 옆에 둔 책이나 보조 모니터를 오래 보면 딴짓으로 판정한다.
 
