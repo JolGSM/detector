@@ -64,6 +64,7 @@ def test_phone_event_is_sent_to_backend_with_user_token(client, monkeypatch):
     for _ in range(4):
         status = send_frame(client).json()
     assert status["active"] == ["distraction"]
+    assert status["distraction_count"] == 1  # 끝나기 전, 시작되는 순간 이미 센다
     client.post("/token", json={"access_token": "t2"})
     stopped = client.post("/stop").json()
     assert (stopped["distraction_count"], stopped["sent_count"], stopped["running"]) == (1, 1, False)
