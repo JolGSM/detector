@@ -13,13 +13,15 @@ API는 `front_end/detector-helper/server.py`와 같아서 프론트엔드를 고
 
 ## 배포
 
-`main`에 push하면 GitHub Actions가 테스트 후 `ghcr.io/jolgsm/detector:latest`를 올린다. 서버에서는 다음만 실행한다.
+서버에서 저장소를 받아 빌드한다. 업데이트할 때는 `git pull` 후 마지막 줄만 다시 실행한다.
 
 ```bash
-docker login ghcr.io          # 이미지가 비공개일 때만. read:packages 권한의 토큰 필요
-docker compose pull && docker compose up -d
+git clone https://github.com/JolGSM/detector.git
+cd detector
+docker compose up -d --build
 ```
 
+8765 포트를 쓰는 기존 감지 서버(`back_end/deploy/detector.compose.yml`)는 먼저 내려야 한다.
 프론트엔드는 빌드할 때 `DETECTOR_URL`을 이 서버 주소로 지정한다.
 
 | 환경변수 | 기본값 | 설명 |

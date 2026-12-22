@@ -1,6 +1,6 @@
 services:
   detector:
-    image: ghcr.io/jolgsm/detector:latest
+    build: .
     restart: unless-stopped
     environment:
       BACKEND_URL: ${BACKEND_URL:-https://jolgsm.https.gsmsv.site/backend}

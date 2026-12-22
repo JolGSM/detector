@@ -7,10 +7,9 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
-  IMAGE: ghcr.io/jolgsm/detector
+  IMAGE: detector
 
 jobs:
   image:
@@ -19,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: 이미지 빌드
-        run: docker build -t "$IMAGE:latest" -t "$IMAGE:$GITHUB_SHA" .
+        run: docker build -t "$IMAGE:latest" .
       - name: 이미지 안에서 테스트
         run: |
           docker run --rm --user root -v "$PWD/tests:/srv/tests:ro" -v "$PWD/requirements-dev.txt:/srv/requirements-dev.txt:ro" \
@@ -37,9 +36,3 @@ jobs:
       - name: 실패 시 로그
         if: failure()
         run: docker logs detector || true
-      - name: GHCR에 올리기
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
