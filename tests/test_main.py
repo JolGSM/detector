@@ -82,3 +82,16 @@ def test_sessions_are_separate_and_resume_keeps_baseline(client):
     start(client, "a")
     assert main.states["a"].context.baseline == 5.0
     assert main.states["b"].context.baseline is None
+
+
+def test_zero_length_event_is_sent_with_end_after_start(client, monkeypatch):
+    """한 프레임만 걸린 이벤트(start == end)도 백엔드 검증(end > start)을 통과하도록 보낸다."""
+    from app.temporal import DetectionEvent
+    start(client)
+    now = datetime.now(timezone.utc)
+    with main.state_lock:
+        session = main.states["s1"]
+        main._record(session, [DetectionEvent("drowsy", now, now)])
+    client.post("/stop", headers={main.SESSION_HEADER: "s1"})
+    _, body, _ = client.sent[0]
+    assert datetime.fromisoformat(body["end_time"]) > datetime.fromisoformat(body["start_time"])

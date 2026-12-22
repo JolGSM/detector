@@ -19,7 +19,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import cv2
 import httpx
@@ -37,6 +37,7 @@ log = logging.getLogger("detector")
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000").rstrip("/")
 SEND_TIMEOUT_SECONDS = 10.0
+MIN_EVENT_LENGTH = timedelta(seconds=1)
 # 박스를 그린 프레임을 ai-service 로 보내 세션 화면("AI 분석 화면")에 띄운다. 비워 두면 끈다.
 STREAM_WS_BASE = os.environ.get("STREAM_WS_BASE", "wss://jolgsm.https.gsmsv.site").rstrip("/")
 STREAM_JPEG_QUALITY = 60
@@ -109,13 +110,15 @@ def _sender_loop() -> None:
                 json={
                     "event_type": event.event_type,
                     "start_time": event.start_time.isoformat(),
-                    "end_time": event.end_time.isoformat(),
+                    # 백엔드는 end_time > start_time 이어야 받는다 (한 프레임만 걸린 이벤트는 둘이 같다)
+                    "end_time": max(event.end_time, event.start_time + MIN_EVENT_LENGTH).isoformat(),
                 },
                 headers={"Authorization": f"Bearer {session.access_token}"},
                 timeout=SEND_TIMEOUT_SECONDS,
             )
             res.raise_for_status()
             session.sent_count += 1
+            session.last_error = None  # 이후 전송이 성공하면 지난 오류 표시는 지운다
             log.info("이벤트 전송: session=%s %s", session.session_id, event.event_type)
         except httpx.HTTPError as e:
             session.failed_count += 1
