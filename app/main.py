@@ -197,13 +197,20 @@ def _queue_annotated(session: SessionState, image: np.ndarray, result, status: d
         log.warning("박스 프레임 생성 실패: %s", e)
 
 
-def _record(session: SessionState, events: list[DetectionEvent]) -> None:
+def _count_started(session: SessionState, before: set[str]) -> None:
+    """이번 프레임에서 새로 시작된 이벤트를 바로 센다 (끝나길 기다리면 핸드폰을 든 동안 +1이 안 보인다)."""
     # state_lock 을 잡은 채로 부른다
-    for event in events:
-        if event.event_type == "drowsy":
+    for kind in set(session.events.active_event_types) - before:
+        if kind == "drowsy":
             session.drowsy_count += 1
         else:
             session.distraction_count += 1
+
+
+def _record(session: SessionState, events: list[DetectionEvent]) -> None:
+    # state_lock 을 잡은 채로 부른다
+    for event in events:
+        # 카운터는 이벤트가 시작될 때 이미 올렸다 (_count_started). 여기서는 백엔드 전송만 한다
         session.pending += 1
         send_queue.put((session, event))
 
@@ -281,7 +288,10 @@ async def frame(request: Request) -> dict:
     result = await run_in_threadpool(analyzer.analyze, image, session.context, datetime.now(timezone.utc))
     with state_lock:
         if session.running:
-            _record(session, session.events.update(result.observation))
+            before = set(session.events.active_event_types)
+            finished = session.events.update(result.observation)
+            _count_started(session, before)
+            _record(session, finished)
         status = _status(session)
     _queue_annotated(session, image, result, status)
     return status
