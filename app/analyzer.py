@@ -28,8 +28,9 @@ MOUTH_THRESHOLD = 0.72
 EYE_POINTS = [(33, 133, 159, 145), (263, 362, 386, 374)]
 MOUTH_POINTS = (61, 291, 0, 17)
 
-# --- 핸드폰 (직접 학습한 YOLO26n, 단일 클래스) ---
+# --- 핸드폰 (직접 학습한 YOLO26n) ---
 PHONE_INPUT_SIZE = 416
+PHONE_CLASS = 0                 # 1 마우스, 2 리모컨은 핸드폰과 구별하려고 함께 학습했다
 PHONE_CONFIDENCE = 0.5
 BACKGROUND_CONFIDENCE = 0.2     # 시작 직후 이 이상으로 잡힌 것은 모니터 모서리 같은 배경으로 본다
 BACKGROUND_IOU = 0.5            # 배경과 이만큼 겹치면 핸드폰으로 세지 않는다
@@ -156,7 +157,7 @@ class FrameAnalyzer:
         canvas[top:top + nh, left:left + nw] = cv2.resize(image, (nw, nh))
         x = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255
         rows = self._phone.run(None, {"images": x})[0][0]   # [x1, y1, x2, y2, 확률, 클래스]
-        rows = rows[rows[:, 4] >= BACKGROUND_CONFIDENCE]
+        rows = rows[(rows[:, 5] == PHONE_CLASS) & (rows[:, 4] >= BACKGROUND_CONFIDENCE)]
         return [[float((x1 - left) / ratio), float((y1 - top) / ratio),
                  float((x2 - left) / ratio), float((y2 - top) / ratio), float(conf)]
                 for x1, y1, x2, y2, conf, _ in rows]

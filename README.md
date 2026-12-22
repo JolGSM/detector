@@ -57,13 +57,14 @@ python -m venv .venv
 | 파일 | 역할 | 출처 |
 |---|---|---|
 | `eye_mouth.onnx` | 눈 감김, 입 벌림 | 직접 학습한 MobileNetV3-Small (`ai_dp/detection-ai`, 처음 보는 59명 평균 F1 0.901) |
-| `phone_yolo26n_416.onnx` | 핸드폰 | FPI-Det(MIT)과 COCO로 추가 학습한 YOLO26n (`ai_dp/detection-ai/scripts/prepare_phone.py`) |
+| `phone_yolo26n_416.onnx` | 핸드폰 | FPI-Det(MIT), COCO, Open Images로 추가 학습한 YOLO26n. 핸드폰·마우스·리모컨을 구별하며 핸드폰만 쓴다 (`ai_dp/detection-ai/scripts/prepare_phone.py`) |
 | `face_landmarker.task` | 얼굴 위치, 고개 각도 | Google MediaPipe |
 
 ## 알려진 한계
 
-- 손에 든 핸드폰 사진의 약 69%를 잡는다(사진 단위). 화면 밖의 핸드폰은 잡을 수 없다.
-- 손에 든 리모컨, 카메라, 컵 등을 핸드폰으로 볼 수 있다.
+- 손에 든 핸드폰 사진의 약 67%를 잡는다(사진 단위). 화면 밖의 핸드폰은 잡을 수 없다.
+- 손에 든 리모컨, 카메라, 컵 등을 핸드폰으로 볼 수 있다. 마우스는 드물다(시험 사진의 0~2.5%).
+- 어두운 모니터 모서리를 핸드폰으로 보는 경향이 있다. 시작할 때부터 보이면 무시되지만 도중에 나타나면 오탐이 된다.
 - 세션 중에 카메라를 움직이면 기억한 배경 위치가 맞지 않는다.
 - 말하느라 입을 계속 벌리면 졸음으로 잘못 판정할 수 있다.
 - 옆에 둔 책이나 보조 모니터를 오래 보면 딴짓으로 판정한다.
