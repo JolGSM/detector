@@ -1,0 +1,17 @@
+services:
+  detector:
+    image: ghcr.io/jolgsm/detector:latest
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: ${BACKEND_URL:-https://jolgsm.https.gsmsv.site/backend}
+    ports: ["8765:8765"]
+    mem_limit: 900m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8765/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s

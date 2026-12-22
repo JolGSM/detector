@@ -1,0 +1,69 @@
+# JolGSM Detector
+
+공부 세션 중 웹캠 프레임으로 졸음과 딴짓을 감지하는 서버. GPU와 PyTorch 없이 CPU에서 돈다.
+
+```
+브라우저(세션 화면) ──JPEG 프레임──▶ /detector/* (Next 프록시) ──▶ 이 서버 :8765
+                                                                  │ 판정
+                                                                  ▼
+                                             백엔드 /ai/cv/sessions/{id}/events
+```
+
+API는 `front_end/detector-helper/server.py`와 같아서 프론트엔드를 고치지 않고 교체할 수 있다.
+
+## 배포
+
+`main`에 push하면 GitHub Actions가 테스트 후 `ghcr.io/jolgsm/detector:latest`를 올린다. 서버에서는 다음만 실행한다.
+
+```bash
+docker login ghcr.io          # 이미지가 비공개일 때만. read:packages 권한의 토큰 필요
+docker compose pull && docker compose up -d
+```
+
+프론트엔드는 빌드할 때 `DETECTOR_URL`을 이 서버 주소로 지정한다.
+
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `BACKEND_URL` | `http://localhost:8000` (compose는 운영 주소) | 백엔드 gateway |
+| `DETECTOR_PORT` | `8765` | `python -m app.main`으로 실행할 때의 포트 |
+
+## 로컬 실행
+
+Python 3.12 기준.
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\python demo.py          # 웹캠 화면으로 확인 (q 종료)
+.venv\Scripts\python -m app.main      # 서버
+.venv\Scripts\python -m pytest
+```
+
+## 판정 규칙
+
+| 결과 | 조건 |
+|---|---|
+| 졸음 `drowsy` | 눈 감김 1.5초, 입 벌림 2.5초, 최근 60초 중 눈 감김 40% 이상 |
+| 딴짓 `distraction` | 핸드폰 2초, 얼굴이 안 보이거나 고개를 15도 이상 돌린 상태 3초 |
+
+세션 시작 후 3초 동안의 고개 각도를 평소 자세로 삼으므로 그동안 화면을 봐야 한다.
+값은 `app/temporal.py`와 `app/analyzer.py` 맨 위에 있다.
+
+## 모델
+
+| 파일 | 역할 | 출처 |
+|---|---|---|
+| `eye_mouth.onnx` | 눈 감김, 입 벌림 | 직접 학습한 MobileNetV3-Small (`ai_dp/detection-ai`, 처음 보는 59명 평균 F1 0.901) |
+| `yolo26s_416.onnx` | 핸드폰 | Ultralytics YOLO26s COCO 사전학습 모델을 변환 |
+| `face_landmarker.task` | 얼굴 위치, 고개 각도 | Google MediaPipe |
+
+## 알려진 한계
+
+- 핸드폰 뒷면은 앞면보다 잘 못 잡는다. 화면 밖의 핸드폰은 잡을 수 없다.
+- 말하느라 입을 계속 벌리면 졸음으로 잘못 판정할 수 있다.
+- 옆에 둔 책이나 보조 모니터를 오래 보면 딴짓으로 판정한다.
+
+## 라이선스 주의
+
+Ultralytics YOLO26은 AGPL-3.0 또는 상용 라이선스로 배포된다. 이 저장소를 공개하거나 서비스로 운영하기 전에
+AGPL-3.0의 소스 공개 의무를 확인해야 한다.
