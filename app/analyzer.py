@@ -28,21 +28,25 @@ MOUTH_THRESHOLD = 0.72
 EYE_POINTS = [(33, 133, 159, 145), (263, 362, 386, 374)]
 MOUTH_POINTS = (61, 291, 0, 17)
 
-# --- 핸드폰 (COCO 사전학습 YOLO26s) ---
+# --- 핸드폰 (직접 학습한 YOLO26n) ---
 PHONE_INPUT_SIZE = 416
-COCO_PHONE = 67
-PHONE_CONFIDENCE = 0.4
+PHONE_CLASS = 0                 # 1 마우스, 2 리모컨은 핸드폰과 구별하려고 함께 학습했다
+PHONE_CONFIDENCE = 0.5
+BACKGROUND_CONFIDENCE = 0.2     # 시작 직후 이 이상으로 잡힌 것은 모니터 모서리 같은 배경으로 본다
+BACKGROUND_IOU = 0.5            # 배경과 이만큼 겹치면 핸드폰으로 세지 않는다
 PHONE_INTERVAL_SECONDS = 0.5    # 가장 무거운 모델이라 매 프레임 돌리지 않는다
 PHONE_GAP_SECONDS = 1.0         # 이 시간 안의 검출 끊김은 계속 들고 있는 것으로 본다
 
-# --- 고개 돌림 ---
-BASELINE_SECONDS = 3.0          # 시작 후 이 시간의 고개 각도를 평소 자세로 삼는다
+# --- 시작 자세 ---
+BASELINE_SECONDS = 3.0          # 시작 후 이 시간의 고개 각도와 배경을 기준으로 삼는다
 LOOKING_AWAY_DEGREES = 15.0     # 평소 자세에서 이만큼 옆으로 돌리면 딴 곳을 보는 것으로 본다
 
 
 @dataclass
 class SessionContext:
     """세션별로 이어지는 값."""
+    started: datetime | None = None
+    background: list[list[float]] = field(default_factory=list)  # 핸드폰처럼 보이는 배경 물체
     baseline: float | None = None
     baseline_start: datetime | None = None
     baseline_yaws: list[float] = field(default_factory=list)
@@ -91,7 +95,7 @@ class FrameAnalyzer:
                 model_asset_buffer=(MODELS_DIR / "face_landmarker.task").read_bytes()),
             num_faces=1, output_facial_transformation_matrixes=True))
         self._state = _load_session("eye_mouth.onnx", threads=1)
-        self._phone = _load_session("yolo26s_416.onnx", threads=min(4, os.cpu_count() or 1))
+        self._phone = _load_session("phone_yolo26n_416.onnx", threads=min(4, os.cpu_count() or 1))
         self._lock = threading.Lock()
 
     def analyze(self, image: np.ndarray, context: SessionContext, now: datetime) -> FrameResult:
@@ -101,7 +105,8 @@ class FrameAnalyzer:
             eye, mouth = self._classify(image, face[0]) if face else (0.0, 0.0)
             if (context.phone_checked is None
                     or (now - context.phone_checked).total_seconds() >= PHONE_INTERVAL_SECONDS):
-                context.phones, context.phone_checked = self._find_phones(image), now
+                context.phones = _drop_background(self._find_phones(image), context, now)
+                context.phone_checked = now
         if context.phones:
             context.phone_seen = context.phone_checked
         phone_held = (context.phone_seen is not None
@@ -152,10 +157,30 @@ class FrameAnalyzer:
         canvas[top:top + nh, left:left + nw] = cv2.resize(image, (nw, nh))
         x = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255
         rows = self._phone.run(None, {"images": x})[0][0]   # [x1, y1, x2, y2, 확률, 클래스]
-        rows = rows[(rows[:, 5] == COCO_PHONE) & (rows[:, 4] >= PHONE_CONFIDENCE)]
+        rows = rows[(rows[:, 5] == PHONE_CLASS) & (rows[:, 4] >= BACKGROUND_CONFIDENCE)]
         return [[float((x1 - left) / ratio), float((y1 - top) / ratio),
                  float((x2 - left) / ratio), float((y2 - top) / ratio), float(conf)]
                 for x1, y1, x2, y2, conf, _ in rows]
+
+
+def _iou(a: list[float], b: list[float]) -> float:
+    width = min(a[2], b[2]) - max(a[0], b[0])
+    height = min(a[3], b[3]) - max(a[1], b[1])
+    if width <= 0 or height <= 0:
+        return 0.0
+    inter = width * height
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def _drop_background(candidates: list[list[float]], context: SessionContext, now: datetime) -> list[list[float]]:
+    """시작 직후 보인 것은 배경으로 기억하고, 이후에는 그 자리의 검출을 뺀다."""
+    context.started = context.started or now
+    if (now - context.started).total_seconds() < BASELINE_SECONDS:
+        context.background += [c for c in candidates
+                               if all(_iou(c, b) < BACKGROUND_IOU for b in context.background)]
+        return []
+    return [c for c in candidates if c[4] >= PHONE_CONFIDENCE
+            and all(_iou(c, b) < BACKGROUND_IOU for b in context.background)]
 
 
 def _head_turn(yaw: float, context: SessionContext, now: datetime) -> float | None:
