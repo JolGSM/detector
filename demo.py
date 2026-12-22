@@ -13,6 +13,7 @@ from app.analyzer import EYE_THRESHOLD, MOUTH_THRESHOLD, FrameAnalyzer, SessionC
 from app.temporal import EventDetector
 
 GREEN, RED = (0, 200, 0), (0, 0, 255)
+BOX_THICKNESS = 1       # 바운딩 박스 선 두께(픽셀). 1이 가장 얇다
 
 
 def draw(frame, result, phones, detector) -> None:
@@ -21,10 +22,10 @@ def draw(frame, result, phones, detector) -> None:
     for i, (cx, cy, side) in enumerate(result.parts):
         _, prob, threshold = rows[i // 2]
         cv2.rectangle(frame, (int(cx - side / 2), int(cy - side / 2)),
-                      (int(cx + side / 2), int(cy + side / 2)), RED if prob >= threshold else GREEN, 2)
+                      (int(cx + side / 2), int(cy + side / 2)), RED if prob >= threshold else GREEN, BOX_THICKNESS)
     for x1, y1, x2, y2, conf in phones:
-        cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), RED, 2)
-        cv2.putText(frame, f"PHONE {conf:.2f}", (int(x1), int(y1) - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, RED, 2)
+        cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), RED, BOX_THICKNESS)
+        cv2.putText(frame, f"PHONE {conf:.2f}", (int(x1), int(y1) - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, RED, 1, cv2.LINE_AA)
     for i, (name, prob, threshold) in enumerate(rows):
         cv2.putText(frame, f"{name} {prob:.2f}", (10, 25 + i * 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                     RED if prob >= threshold else GREEN, 2)
