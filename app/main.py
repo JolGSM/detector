@@ -11,6 +11,8 @@ API는 front_end/detector-helper/server.py 와 같다 (프론트 lib/api/detecto
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import os
 import queue
@@ -27,6 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.analyzer import FrameAnalyzer, SessionContext
+from app.annotate import annotate
 from app.temporal import DetectionEvent, EventDetector
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [detector] %(message)s")
@@ -34,6 +37,9 @@ log = logging.getLogger("detector")
 
 BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000").rstrip("/")
 SEND_TIMEOUT_SECONDS = 10.0
+# 박스를 그린 프레임을 ai-service 로 보내 세션 화면("AI 분석 화면")에 띄운다. 비워 두면 끈다.
+STREAM_WS_BASE = os.environ.get("STREAM_WS_BASE", "wss://jolgsm.https.gsmsv.site").rstrip("/")
+STREAM_JPEG_QUALITY = 60
 
 analyzer = FrameAnalyzer()
 analyzer.analyze(np.zeros((480, 640, 3), dtype=np.uint8), SessionContext(), datetime.now(timezone.utc))
@@ -58,6 +64,8 @@ class SessionState:
     running: bool = True
     pending: int = 0  # 아직 백엔드로 전송 중인 이벤트 수 (이 세션 것만 기다리려고)
     last_seen: float = field(default_factory=time.monotonic)
+    frame_q: "queue.Queue[dict]" = field(default_factory=lambda: queue.Queue(maxsize=1))  # 최신 1장만
+    stream_thread: threading.Thread | None = None
 
 
 state_lock = threading.Lock()
@@ -124,6 +132,71 @@ def _sender_loop() -> None:
 threading.Thread(target=_sender_loop, daemon=True).start()
 
 
+def _stream_loop(session: SessionState) -> None:
+    """이 세션의 박스 프레임을 ai-service ingest WebSocket 으로 보낸다. 끊기면 다시 연결한다."""
+    try:
+        import websocket  # websocket-client
+    except ImportError:
+        log.warning("websocket-client 가 없어 박스 프레임 전송을 끕니다")
+        return
+    url = f"{STREAM_WS_BASE}/ws/cv/sessions/{session.session_id}/stream/ingest"
+    ws = None
+    while session.running:
+        try:
+            payload = session.frame_q.get(timeout=1.0)
+        except queue.Empty:
+            continue
+        try:
+            if ws is None:
+                ws = websocket.create_connection(
+                    url, header=[f"Authorization: Bearer {session.access_token}"], timeout=5)
+                log.info("박스 프레임 스트림 연결: session=%s", session.session_id)
+            ws.send(json.dumps(payload))
+        except Exception as e:  # noqa: BLE001 — 스트림 실패가 감지에 영향을 주면 안 된다
+            log.warning("박스 프레임 전송 실패(재연결 예정): %s", e)
+            try:
+                if ws is not None:
+                    ws.close()
+            except Exception:  # noqa: BLE001
+                pass
+            ws = None
+            time.sleep(2)
+    try:
+        if ws is not None:
+            ws.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _ensure_stream(session: SessionState) -> None:
+    # state_lock 을 잡은 채로 부른다
+    if STREAM_WS_BASE and (session.stream_thread is None or not session.stream_thread.is_alive()):
+        session.stream_thread = threading.Thread(target=_stream_loop, args=(session,), daemon=True)
+        session.stream_thread.start()
+
+
+def _queue_annotated(session: SessionState, image: np.ndarray, result, status: dict) -> None:
+    if not STREAM_WS_BASE:
+        return
+    try:
+        ok, buf = cv2.imencode(".jpg", annotate(image, result, list(session.context.phones)),
+                               [cv2.IMWRITE_JPEG_QUALITY, STREAM_JPEG_QUALITY])
+        if not ok:
+            return
+        active = status.get("active") or []
+        state = "drowsy" if "drowsy" in active else "distraction" if "distraction" in active else "normal"
+        payload = {"session_id": session.session_id, "frame": base64.b64encode(buf).decode(),
+                   "status": state, "perclos": status.get("perclos", 0)}
+        if session.frame_q.full():
+            try:
+                session.frame_q.get_nowait()
+            except queue.Empty:
+                pass
+        session.frame_q.put_nowait(payload)
+    except Exception as e:  # noqa: BLE001
+        log.warning("박스 프레임 생성 실패: %s", e)
+
+
 def _record(session: SessionState, events: list[DetectionEvent]) -> None:
     # state_lock 을 잡은 채로 부른다
     for event in events:
@@ -181,6 +254,7 @@ def start(req: StartRequest) -> dict:
             session.last_seen = time.monotonic()
         else:
             session = states[req.session_id] = SessionState(session_id=req.session_id, access_token=req.access_token)
+        _ensure_stream(session)
         return _status(session)
 
 
@@ -208,7 +282,9 @@ async def frame(request: Request) -> dict:
     with state_lock:
         if session.running:
             _record(session, session.events.update(result.observation))
-        return _status(session)
+        status = _status(session)
+    _queue_annotated(session, image, result, status)
+    return status
 
 
 @app.post("/stop")

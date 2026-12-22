@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       BACKEND_URL: ${BACKEND_URL:-https://jolgsm.https.gsmsv.site/backend}
+      STREAM_WS_BASE: ${STREAM_WS_BASE:-wss://jolgsm.https.gsmsv.site}
     ports: ["8765:8765"]
     mem_limit: 900m
     logging:
