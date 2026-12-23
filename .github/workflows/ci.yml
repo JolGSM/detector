@@ -25,12 +25,12 @@ jobs:
             "$IMAGE:latest" sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
       - name: 서버 실행 확인 (1 CPU, 메모리 900MB)
         run: |
-          docker run -d --name detector --cpus 1 --memory 900m -p 8765:8765 "$IMAGE:latest"
+          docker run -d --name detector -e VERIFY_SESSION_OWNER=0 --cpus 1 --memory 900m -p 8765:8765 "$IMAGE:latest"
           for i in $(seq 1 30); do curl -fs localhost:8765/health && break; sleep 1; done
-          curl -fsS -X POST localhost:8765/start -H 'Content-Type: application/json' -d '{"session_id":"ci","access_token":"x"}'
+          KEY=$(curl -fsS -X POST localhost:8765/start -H 'Content-Type: application/json' -d '{"session_id":"ci","access_token":"x"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["key"])')
           docker exec detector python -c "import cv2, numpy as np; cv2.imwrite('/tmp/f.jpg', np.random.randint(0, 255, (360, 640, 3), np.uint8))"
           docker cp detector:/tmp/f.jpg f.jpg
-          for i in $(seq 1 12); do curl -fsS -o /dev/null -w '%{time_total}s\n' -X POST localhost:8765/frame -H 'Content-Type: image/jpeg' --data-binary @f.jpg; sleep 0.25; done
+          for i in $(seq 1 12); do curl -fsS -o /dev/null -w '%{time_total}s\n' -X POST localhost:8765/frame -H 'X-Detector-Session: ci' -H "X-Detector-Key: $KEY" -H 'Content-Type: image/jpeg' --data-binary @f.jpg; sleep 0.25; done
           docker stats --no-stream detector
           docker image inspect "$IMAGE:latest" --format '{{.Size}}'
       - name: 실패 시 로그
