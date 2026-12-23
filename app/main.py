@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import queue
+import secrets
 import threading
 import time
 from dataclasses import dataclass, field
@@ -41,6 +42,8 @@ MIN_EVENT_LENGTH = timedelta(seconds=1)
 # 박스를 그린 프레임을 ai-service 로 보내 세션 화면("AI 분석 화면")에 띄운다. 비워 두면 끈다.
 STREAM_WS_BASE = os.environ.get("STREAM_WS_BASE", "wss://jolgsm.https.gsmsv.site").rstrip("/")
 STREAM_JPEG_QUALITY = 60
+# 시작할 때 토큰의 사용자가 그 학습 세션의 주인인지 백엔드로 확인한다 (로컬 단독 실행에서는 끌 수 있다)
+VERIFY_SESSION_OWNER = os.environ.get("VERIFY_SESSION_OWNER", "1") != "0"
 
 analyzer = FrameAnalyzer()
 analyzer.analyze(np.zeros((480, 640, 3), dtype=np.uint8), SessionContext(), datetime.now(timezone.utc))
@@ -48,6 +51,7 @@ log.info("모델 준비 완료, 백엔드: %s", BACKEND_URL)
 
 
 SESSION_HEADER = "X-Detector-Session"
+KEY_HEADER = "X-Detector-Key"  # /start 때 발급, 이후 요청마다 보내야 한다 (세션 ID만 알아서는 조작 불가)
 IDLE_SESSION_SECONDS = 30 * 60  # 오래 쓰이지 않은 세션 상태는 정리한다
 
 
@@ -55,6 +59,7 @@ IDLE_SESSION_SECONDS = 30 * 60  # 오래 쓰이지 않은 세션 상태는 정�
 class SessionState:
     session_id: str
     access_token: str
+    key: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     events: EventDetector = field(default_factory=EventDetector)
     context: SessionContext = field(default_factory=SessionContext)  # 재개해도 기준 자세를 유지한다
     drowsy_count: int = 0
@@ -93,6 +98,8 @@ def _get_session(request: Request) -> SessionState:
             session = None
         if session is None:
             raise HTTPException(status_code=409, detail="감지가 시작되지 않았습니다")
+        if not secrets.compare_digest(request.headers.get(KEY_HEADER, ""), session.key):
+            raise HTTPException(status_code=403, detail="이 감지 세션에 대한 권한이 없습니다")
         session.last_seen = time.monotonic()
         return session
 
@@ -218,6 +225,21 @@ def _record(session: SessionState, events: list[DetectionEvent]) -> None:
         send_queue.put((session, event))
 
 
+def _verify_owner(session_id: str, access_token: str) -> None:
+    """이 토큰의 사용자가 해당 학습 세션의 주인인지 백엔드에 확인한다 (남의 세션으로 감지를 시작하지 못하게)."""
+    if not VERIFY_SESSION_OWNER:
+        return
+    try:
+        res = httpx.get(f"{BACKEND_URL}/sessions/{session_id}",
+                        headers={"Authorization": f"Bearer {access_token}"}, timeout=SEND_TIMEOUT_SECONDS)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="백엔드에 연결할 수 없어 세션을 확인하지 못했습니다")
+    if res.status_code in (401, 403, 404):
+        raise HTTPException(status_code=403, detail="내 학습 세션이 아니거나 로그인이 만료되었습니다")
+    if res.status_code >= 400:
+        raise HTTPException(status_code=503, detail="세션을 확인하지 못했습니다")
+
+
 def _status(session: SessionState | None) -> dict:
     if session is None:
         return {"running": False}
@@ -254,6 +276,7 @@ def health() -> dict:
 @app.post("/start")
 def start(req: StartRequest) -> dict:
     """감지 시작. 같은 세션으로 다시 부르면(일시정지 후 재개) 누적 횟수를 유지한다."""
+    _verify_owner(req.session_id, req.access_token)
     with state_lock:
         _prune_locked()
         session = states.get(req.session_id)
@@ -265,7 +288,7 @@ def start(req: StartRequest) -> dict:
         else:
             session = states[req.session_id] = SessionState(session_id=req.session_id, access_token=req.access_token)
         _ensure_stream(session)
-        return _status(session)
+        return {**_status(session), "key": session.key}
 
 
 @app.post("/token")
