@@ -7,6 +7,7 @@ from app.temporal import (
     FACE_LOST_SECONDS,
     MICROSLEEP_SECONDS,
     OBJECT_HELD_SECONDS,
+    PERCLOS_MIN_SECONDS,
     EventDetector,
     FrameObservation,
 )
@@ -132,3 +133,18 @@ def test_event_not_ended_before_cooldown():
     ])
     assert events == []
     assert DROWSY in detector.active_event_types
+
+
+def test_first_frames_eyes_closed_do_not_trigger_perclos():
+    """관측이 거의 없을 때 눈 감김 한두 프레임이 PERCLOS 100%로 계산되어 바로 졸음이 되면 안 된다."""
+    detector = EventDetector()
+    detector.update(FrameObservation(timestamp=T0, face_visible=True, eyes_closed=True))
+    detector.update(FrameObservation(timestamp=T0 + timedelta(seconds=0.5), face_visible=True, eyes_closed=True))
+    assert detector.perclos == 0.0
+    assert detector.active_event_types == []
+
+
+def test_perclos_applies_after_enough_observation():
+    detector = EventDetector()
+    run_frames(detector, [(PERCLOS_MIN_SECONDS + 2.0, EYES_CLOSED)])
+    assert detector.perclos == 1.0

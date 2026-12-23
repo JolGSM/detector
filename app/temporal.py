@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 # --- 판정 임계값 (실측 후 조정) ---
 PERCLOS_WINDOW_SECONDS = 60.0     # PERCLOS 계산 윈도우
+PERCLOS_MIN_SECONDS = 10.0        # 얼굴이 보인 관측이 이만큼 쌓이기 전에는 PERCLOS로 판정하지 않음
 PERCLOS_THRESHOLD = 0.4           # 윈도우 내 눈 감김 비율 임계값
 MICROSLEEP_SECONDS = 1.5          # 연속 눈 감김 지속 시 졸음 (마이크로슬립)
 YAWN_SECONDS = 2.5                # 입 열림 지속 시 하품(졸음 신호)
@@ -115,7 +116,10 @@ class EventDetector:
         # PERCLOS: 얼굴이 보인 프레임 중 눈 감김 프레임 비율
         face_frames = [o for o in self._window if o.face_visible]
         closed_frames = [o for o in face_frames if o.eyes_closed]
-        self.perclos = len(closed_frames) / len(face_frames) if face_frames else 0.0
+        # 관측이 몇 프레임뿐일 때 눈 한 번 감은 것이 100%로 계산되어 바로 졸음이 되는 것을 막는다
+        observed = (face_frames[-1].timestamp - face_frames[0].timestamp).total_seconds() if face_frames else 0.0
+        enough = observed >= PERCLOS_MIN_SECONDS
+        self.perclos = len(closed_frames) / len(face_frames) if enough else 0.0
 
         microsleep = self._microsleep.update(obs.face_visible and obs.eyes_closed, now)
         yawn = self._yawn.update(obs.face_visible and obs.mouth_open, now)
